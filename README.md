@@ -13,9 +13,7 @@
 
 <br>
 
-<img src="assets/telegram-preview.svg" alt="Mensagens do zbx2telegram: desastre, problema, atualização e resolução (dados fictícios)" width="100%">
-
-<sub>Prévia gerada a partir da saída real do webhook, com dados fictícios.</sub>
+<img src="assets/alert-flow.gif" alt="Animação: pico de CPU no Zabbix, o alerta chega no Teams e no Telegram, é atualizado e resolvido (dados fictícios)" width="100%">
 
 <br><br>
 
@@ -27,9 +25,9 @@
 
 ## 🎯 Por que existe
 
-No plantão, a mensagem de alerta é lida no celular, às vezes de madrugada. Ela precisa responder rápido três perguntas: **o quê**, **onde** e **quão grave**. O zbx2telegram organiza o evento do Zabbix em linhas curtas, usa a cor da severidade como primeira leitura e coloca botões que abrem o evento, os últimos dados e o gráfico direto no Zabbix.
+No plantão, o alerta precisa responder rápido: **o quê**, **onde** e **quão grave**. O zbx2telegram entrega isso em linhas curtas, com a cor da severidade e botões que abrem o evento direto no Zabbix.
 
-É um **Media Type do tipo Webhook** em JavaScript, executado pelo próprio Zabbix Server: não há script em `alertscripts`, permissão de arquivo nem dependência externa.
+É um **Media Type do tipo Webhook**, executado pelo próprio Zabbix Server: sem script, sem permissão de arquivo, sem dependência externa.
 
 ## ✨ O que a mensagem entrega
 
@@ -43,6 +41,11 @@ No plantão, a mensagem de alerta é lida no celular, às vezes de madrugada. El
 | 🧵 Tópicos | Envia para um tópico específico de supergrupo via tag `telegram_topic` |
 | 🌐 Proxy | Proxy HTTP de saída opcional |
 | 🛡️ Resiliência | Macros não resolvidas são ignoradas, texto escapado em MarkdownV2 e log no Zabbix (nível 4 para debug, 3 para erro) |
+
+<p align="center">
+  <img src="assets/telegram-preview.svg" alt="Mensagens do zbx2telegram: desastre, problema, atualização e resolução (dados fictícios)" width="100%">
+  <br><sub>Prévia gerada a partir da saída real do webhook, com dados fictícios.</sub>
+</p>
 
 ## 🚀 Instalação em 4 passos
 
