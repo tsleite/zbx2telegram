@@ -1,0 +1,438 @@
+zabbix_export:
+  version: '7.0'
+  media_types:
+    - name: 'Telegram – Custom Workflow v2'
+      type: WEBHOOK
+      parameters:
+        - name: event_age
+          value: '{EVENT.AGE}'
+        - name: event_date
+          value: '{EVENT.DATE}'
+        - name: event_id
+          value: '{EVENT.ID}'
+        - name: event_name
+          value: '{EVENT.NAME}'
+        - name: event_nseverity
+          value: '{EVENT.NSEVERITY}'
+        - name: event_recovery_date
+          value: '{EVENT.RECOVERY.DATE}'
+        - name: event_recovery_time
+          value: '{EVENT.RECOVERY.TIME}'
+        - name: event_severity
+          value: '{EVENT.SEVERITY}'
+        - name: event_tags
+          value: '{EVENT.TAGS}'
+        - name: event_time
+          value: '{EVENT.TIME}'
+        - name: event_update_action
+          value: '{EVENT.UPDATE.ACTION}'
+        - name: event_update_message
+          value: '{EVENT.UPDATE.MESSAGE}'
+        - name: event_update_status
+          value: '{EVENT.UPDATE.STATUS}'
+        - name: event_value
+          value: '{EVENT.VALUE}'
+        - name: host_group
+          value: '{TRIGGER.HOSTGROUP.NAME}'
+        - name: host_id
+          value: '{HOST.ID}'
+        - name: host_ip
+          value: '{HOST.IP}'
+        - name: host_name
+          value: '{HOST.NAME}'
+        - name: http_proxy
+          value: ''
+        - name: item_id
+          value: '{ITEM.ID}'
+        - name: item_key
+          value: '{ITEM.KEY}'
+        - name: item_lastvalue
+          value: '{ITEM.LASTVALUE}'
+        - name: item_name
+          value: '{ITEM.NAME}'
+        - name: mentions
+          value: '{$TELEGRAM_MENTION}'
+        - name: mentions_average
+          value: '{$TELEGRAM_MENTION_AVERAGE}'
+        - name: mentions_disaster
+          value: '{$TELEGRAM_MENTION_DISASTER}'
+        - name: mentions_high
+          value: '{$TELEGRAM_MENTION_HIGH}'
+        - name: mentions_information
+          value: '{$TELEGRAM_MENTION_INFO}'
+        - name: mentions_tag
+          value: '{EVENT.TAGS.telegram_mention}'
+        - name: mentions_warning
+          value: '{$TELEGRAM_MENTION_WARNING}'
+        - name: project_tag
+          value: '{EVENT.TAGS.projeto}'
+        - name: telegram_chat_id
+          value: '{ALERT.SENDTO}'
+        - name: telegram_token
+          value: '{$TELEGRAM_TOKEN}'
+        - name: telegram_topic_id
+          value: '{EVENT.TAGS.telegram_topic}'
+        - name: trigger_description
+          value: '{TRIGGER.DESCRIPTION}'
+        - name: trigger_id
+          value: '{TRIGGER.ID}'
+        - name: update_user
+          value: '{USER.FULLNAME}'
+        - name: zabbix_url
+          value: '{$ZABBIX.URL}'
+      script: |
+        try {
+            var params = JSON.parse(value);
+        
+            // Token do Bot (vem da macro {$TELEGRAM_TOKEN}, NUNCA em texto plano no script)
+            if (!params.telegram_token || params.telegram_token.indexOf('{$') === 0 || params.telegram_token.trim() === '') {
+                throw 'Token do Bot ausente. Defina a macro {$TELEGRAM_TOKEN} (criada via @BotFather).';
+            }
+        
+            // Chat ID (vem do campo "Send to" da m\u00EDdia do usu\u00E1rio)
+            if (!params.telegram_chat_id || params.telegram_chat_id.trim() === '') {
+                throw 'Chat ID ausente. Configure no campo "Send to" da m\u00EDdia do usu\u00E1rio.';
+            }
+        
+            // ================================================================
+            // HELPER: ESCAPE MarkdownV2
+            // No MarkdownV2 do Telegram, os caracteres _ * [ ] ( ) ~ ` > # + - = | { } . !
+            // precisam ser escapados com '\' fora de entidades de formata\u00E7\u00E3o.
+            // Ref: https://core.telegram.org/bots/api#markdownv2-style
+            // ================================================================
+            function esc(text) {
+                if (text === null || text === undefined) return '';
+                return String(text).replace(/([_*\[\]()~`>#+\-=|{}.!\\])/g, '\\$1');
+            }
+        
+            // True se o valor for macro n\u00E3o resolvida ou vazio (mesma l\u00F3gica do card Teams)
+            function isMacroOrEmpty(val) {
+                if (!val || val.trim() === '') return true;
+                if (val.indexOf('{$') === 0) return true;
+                if (val.indexOf('{EVENT') === 0) return true;
+                if (val.indexOf('{') === 0) return true;
+                return false;
+            }
+        
+            // --- L\u00D3GICA DE DETEC\u00C7\u00C3O DE STATUS ---
+            var isProblem = params.event_value == '1' && params.event_update_status == '0';
+            var isResolved = params.event_value == '0' && params.event_update_status == '0';
+            var isUpdate = params.event_update_status == '1';
+        
+            var statusTitle = 'PROBLEMA';
+            var statusIcon = '\uD83D\uDD34'; // c\u00EDrculo vermelho (fallback)
+        
+            if (isResolved) {
+                statusTitle = 'RESOLVIDO';
+                statusIcon = '\u2705'; // check verde
+            } else if (isUpdate) {
+                statusTitle = 'ATUALIZA\u00C7\u00C3O';
+                statusIcon = '\uD83D\uDD35'; // c\u00EDrculo azul
+            }
+        
+            // ================================================================
+            // \u00CDCONE/COR POR SEVERIDADE (espelha a paleta nativa do Zabbix)
+            // O Telegram n\u00E3o tem container colorido como o Adaptive Card,
+            // ent\u00E3o a "cor" \u00E9 representada pelo emoji do c\u00EDrculo correspondente.
+            //   Disaster (5) -> \uD83D\uDD25  | High (4) -> \uD83D\uDD34
+            //   Average  (3) -> \uD83D\uDFE0  | Warning (2) -> \uD83D\uDFE1
+            //   Info     (1) -> \uD83D\uDD35  | N/Class (0) -> \u26AA
+            // ================================================================
+            var sevIcon = '\u26AA';
+            var sevLower = (params.event_severity || '').toLowerCase();
+            if (sevLower.indexOf('disaster') !== -1 || sevLower.indexOf('desastre') !== -1) sevIcon = '\uD83D\uDD25';
+            else if (sevLower.indexOf('high') !== -1 || sevLower.indexOf('alta') !== -1) sevIcon = '\uD83D\uDD34';
+            else if (sevLower.indexOf('average') !== -1 || sevLower.indexOf('m\u00E9d') !== -1 || sevLower.indexOf('med') !== -1) sevIcon = '\uD83D\uDFE0';
+            else if (sevLower.indexOf('warning') !== -1 || sevLower.indexOf('aviso') !== -1) sevIcon = '\uD83D\uDFE1';
+            else if (sevLower.indexOf('information') !== -1 || sevLower.indexOf('info') !== -1) sevIcon = '\uD83D\uDD35';
+        
+            // No estado de PROBLEMA o \u00EDcone do cabe\u00E7alho segue a severidade
+            if (isProblem) {
+                statusIcon = sevIcon;
+            }
+        
+            // ================================================================
+            // MONTAGEM DO CORPO DA MENSAGEM (MarkdownV2)
+            // Cada "fact" do card vira uma linha "\u00EDcone *R\u00F3tulo:* valor".
+            // Valores que s\u00E3o macros n\u00E3o resolvidas s\u00E3o ignorados (mesma resili\u00EAncia do Teams).
+            // ================================================================
+            var lines = [];
+        
+            function addLine(icon, label, val) {
+                if (val === null || val === undefined) return;
+                var v = String(val);
+                if (v.trim() === '' || v.indexOf('{') === 0) return;
+                lines.push(icon + ' *' + esc(label) + ':* ' + esc(v));
+            }
+        
+            // 1. CABE\u00C7ALHO (status em negrito)
+            var header = statusIcon + ' *' + esc(statusTitle) + '*';
+        
+            // 1b. PROJETO (tag "projeto" da trigger)
+            addLine('\uD83D\uDCC2', 'Projeto', params.project_tag);
+        
+            // 2. Dados do SERVIDOR
+            addLine('\uD83D\uDDA5', 'Host', params.host_name);
+            addLine('\uD83C\uDF10', 'IP', params.host_ip);
+            addLine('\uD83D\uDCC1', 'Grupo', params.host_group);
+        
+            // 3. Dados do EVENTO
+            addLine('\u26A0\uFE0F', 'Alarme', params.event_name);
+            addLine(sevIcon, 'Severidade', params.event_severity);
+            if (params.event_date && params.event_date.indexOf('{') !== 0) {
+                addLine('\uD83D\uDCC5', 'In\u00EDcio', params.event_date.split('.').reverse().join('/') + ' ' + params.event_time);
+            }
+            if (isResolved) {
+                if (params.event_recovery_date && params.event_recovery_date.indexOf('{') !== 0) {
+                    addLine('\u2705', 'Recupera\u00E7\u00E3o', params.event_recovery_date.split('.').reverse().join('/') + ' ' + params.event_recovery_time);
+                }
+                addLine('\u23F1\uFE0F', 'Dura\u00E7\u00E3o', params.event_age);
+            }
+        
+            // 4. Dados da M\u00C9TRICA
+            addLine('\u26A1', '\u00DAltimo Valor', params.item_lastvalue);
+            addLine('\uD83D\uDD11', 'Chave', params.item_key);
+        
+            // 5. Dados de UPDATE (Acknowledge)
+            if (isUpdate) {
+                addLine('\uD83D\uDC64', 'Usu\u00E1rio', params.update_user);
+                addLine('\uD83D\uDCAC', 'Mensagem', params.event_update_message);
+            }
+        
+            // 6. TAGS
+            var tagsRaw = params.event_tags || '';
+            if (tagsRaw !== '' && tagsRaw.indexOf('{') !== 0) {
+                addLine('\uD83C\uDFF7\uFE0F', 'Tags', tagsRaw.replace(/,/g, ', '));
+            }
+        
+            // --- MONTAGEM DO TEXTO ---
+            var text = header + '\n\n' + lines.join('\n');
+        
+            // 7. DESCRI\u00C7\u00C3O DA TRIGGER (bloco pr\u00F3prio)
+            var desc = params.trigger_description || '';
+            if (desc !== '' && desc.indexOf('{') !== 0) {
+                text += '\n\n\uD83D\uDCDD *Descri\u00E7\u00E3o*\n' + esc(desc);
+            }
+        
+            // ================================================================
+            // 8. SISTEMA DE MEN\u00C7\u00D5ES (@mention) DO TELEGRAM
+            //    No Telegram a men\u00E7\u00E3o usa link inline: [Nome](tg://user?id=<user_id>)
+            //    Por isso a tag/macro deve conter "Nome <user_id_num\u00E9rico>" ou s\u00F3 o ID.
+            //    Mant\u00E9m os 3 n\u00EDveis de prioridade do card Teams:
+            //      tag do evento -> macro por severidade -> macro global.
+            // ================================================================
+            function resolveMentions() {
+                if (!isMacroOrEmpty(params.mentions_tag)) return params.mentions_tag;
+                var sevMap = {
+                    '5': params.mentions_disaster,
+                    '4': params.mentions_high,
+                    '3': params.mentions_average,
+                    '2': params.mentions_warning,
+                    '1': params.mentions_information
+                };
+                var nsev = params.event_nseverity || '';
+                if (sevMap[nsev] && !isMacroOrEmpty(sevMap[nsev])) return sevMap[nsev];
+                if (!isMacroOrEmpty(params.mentions)) return params.mentions;
+                return '';
+            }
+        
+            function parseMentions(raw) {
+                var names = [];
+                if (!raw || raw.trim() === '') return names;
+        
+                var list = raw.split(',');
+                for (var i = 0; i < list.length; i++) {
+                    var entry = list[i].trim();
+                    if (!entry) continue;
+        
+                    var name = '';
+                    var userId = '';
+        
+                    // "Nome Sobrenome <123456789>"
+                    var matchObj = entry.match(/^(.+)\s+<(\d+)>$/);
+                    if (matchObj) {
+                        name = matchObj[1].trim();
+                        userId = matchObj[2].trim();
+                    }
+                    // "@username"  -> men\u00E7\u00E3o textual simples
+                    else if (entry.indexOf('@') === 0) {
+                        names.push('\uD83D\uDC64 ' + esc(entry));
+                        continue;
+                    }
+                    // "123456789" -> apenas o ID num\u00E9rico
+                    else if (/^\d+$/.test(entry)) {
+                        userId = entry;
+                        name = 'Respons\u00E1vel';
+                    }
+        
+                    if (userId !== '') {
+                        // Link inline: o texto do link \u00E9 escapado, a URL n\u00E3o.
+                        names.push('\uD83D\uDC64 [' + esc(name) + '](tg://user?id=' + userId + ')');
+                    }
+                }
+                return names;
+            }
+        
+            var mentionNames = parseMentions(resolveMentions());
+            if (mentionNames.length > 0) {
+                text += '\n\n\uD83D\uDC65 *Respons\u00E1veis:* ' + mentionNames.join(' \u2022 ');
+            }
+        
+            // 9. RODAP\u00C9
+            text += '\n\n_SRE Observability_';
+        
+            // ================================================================
+            // BOT\u00D5ES DE A\u00C7\u00C3O (inline_keyboard) - equivalente ao ActionSet do Teams
+            // ================================================================
+            var buttons = [];
+            var zurl = (params.zabbix_url || '').replace(/\/+$/, '');
+        
+            if (zurl !== '' && zurl.indexOf('http') === 0) {
+                if (params.trigger_id && params.event_id && params.trigger_id.indexOf('{') !== 0) {
+                    buttons.push([{
+                        'text': '\uD83D\uDCCC Abrir Evento',
+                        'url': zurl + '/tr_events.php?triggerid=' + params.trigger_id + '&eventid=' + params.event_id
+                    }]);
+                }
+                if (params.host_id && params.host_id.indexOf('{') !== 0) {
+                    buttons.push([{
+                        'text': '\uD83D\uDCCA \u00DAltimos Dados',
+                        'url': zurl + '/zabbix.php?action=latest.view&hostids[]=' + params.host_id + '&filter_set=1'
+                    }]);
+                }
+                if (params.item_id && params.item_id.indexOf('{') !== 0) {
+                    buttons.push([{
+                        'text': '\uD83D\uDCC8 Ver Gr\u00E1fico',
+                        'url': zurl + '/history.php?action=showgraph&itemids[]=' + params.item_id
+                    }]);
+                }
+            }
+        
+            // --- PAYLOAD FINAL (sendMessage) ---
+            var apiUrl = 'https://api.telegram.org/bot' + params.telegram_token + '/sendMessage';
+        
+            var data = {
+                'chat_id': params.telegram_chat_id,
+                'text': text,
+                'parse_mode': 'MarkdownV2',
+                'disable_web_page_preview': true
+            };
+        
+            // Suporte a t\u00F3picos (supergrupos com Topics ativados) via tag telegram_topic
+            if (params.telegram_topic_id && /^\d+$/.test(params.telegram_topic_id)) {
+                data.message_thread_id = parseInt(params.telegram_topic_id, 10);
+            }
+        
+            if (buttons.length > 0) {
+                data.reply_markup = { 'inline_keyboard': buttons };
+            }
+        
+            var req = new HttpRequest();
+        
+            // Configura\u00E7\u00E3o de Proxy Corporativo
+            if (params.http_proxy && params.http_proxy.trim() !== '') {
+                req.setProxy(params.http_proxy);
+            }
+        
+            req.addHeader('Content-Type: application/json');
+        
+            Zabbix.log(4, '[ Telegram Workflow Webhook ] Payload: ' + JSON.stringify(data));
+        
+            var response = req.post(apiUrl, JSON.stringify(data));
+        
+            Zabbix.log(4, '[ Telegram Workflow Webhook ] HTTP ' + req.getStatus() + ' | ' + response);
+        
+            // A API do Telegram retorna 200 com {"ok":true} em caso de sucesso.
+            var respObj = {};
+            try { respObj = JSON.parse(response); } catch (e) { respObj = {}; }
+        
+            if (req.getStatus() !== 200 || respObj.ok !== true) {
+                throw 'HTTP ' + req.getStatus() + ': ' + response;
+            }
+        
+            return 'OK';
+        
+        } catch (error) {
+            Zabbix.log(3, '[ Telegram Workflow Webhook ] ERRO: ' + error);
+            throw 'Falha no Telegram Workflow Webhook: ' + error;
+        }
+      process_tags: 'YES'
+      description: |
+        Funcionalidades
+        
+        Codificação visual por severidade: Como o Telegram não possui containers coloridos (ao contrário do Adaptive Card do Teams), a severidade é representada por emojis de círculo que espelham a paleta nativa do Zabbix — Disaster (🔥), High (🔴), Average (🟠), Warning (🟡), Information (🔵) e Not Classified (⚪). O ícone aparece no cabeçalho e na linha de severidade.
+        Três estados de notificação: Problema (cabeçalho com emoji da severidade), Resolvido (✅ verde com duração do incidente) e Atualização (🔵 azul com usuário e mensagem do acknowledge).
+        Dados contextuais completos: A mensagem apresenta de forma organizada em linhas formatadas (MarkdownV2): hostname, IP, grupo, nome do alarme, severidade, data/hora de início, último valor coletado, chave do item, tags e descrição da trigger.
+        Identificação de projeto: a tag projeto da trigger aparece como linha "Projeto" no topo da mensagem.
+        Sistema de @menções inteligente: Resolve menções com três níveis de prioridade — primeiro verifica a tag telegram_mention do evento, depois busca a macro de menção correspondente à severidade ({$TELEGRAM_MENTION_DISASTER}, {$TELEGRAM_MENTION_HIGH}, etc.), e por último utiliza a macro global {$TELEGRAM_MENTION} como fallback. Aceita os formatos Nome <user_id_numérico> (menção real via link tg://user?id=), apenas o ID numérico, ou @username (menção textual). Atenção: menção real via tg://user?id= só funciona se o usuário já tiver interagido com o bot ou pertencer ao grupo.
+        Botões de ação rápida: Gera até três botões inline (inline_keyboard) que apontam diretamente para o Zabbix: "Abrir Evento" (detalhes da trigger), "Últimos Dados" (latest data do host) e "Ver Gráfico" (histórico do item).
+        Suporte a tópicos: Permite enviar para um tópico específico de supergrupos com Topics ativados via tag telegram_topic (message_thread_id).
+        Suporte a proxy corporativo: Permite configuração de proxy HTTP via parâmetro http_proxy (vazio por padrão), atendendo ambientes com restrição de saída direta à internet.
+        Validação e resiliência: Macros não resolvidas (valores iniciando com {) são automaticamente ignoradas, evitando exibição de placeholders. Todo texto é escapado conforme as regras do MarkdownV2. Toda execução é registrada no log do Zabbix (nível 4 para debug, nível 3 para erros).
+        
+        Requisitos
+        
+        Zabbix 7.0 ou superior.
+        Bot do Telegram criado via @BotFather (token).
+        Macro {$TELEGRAM_TOKEN} definida com o token do bot (nível global ou de host/template).
+        Chat ID (ou ID de grupo/canal) informado no campo "Send to" da mídia do usuário no Zabbix. Para grupos, o ID costuma ser negativo (ex.: -1001234567890).
+        Macro {$ZABBIX.URL} definida com a URL base da interface web do Zabbix.
+        
+        Observações sobre menções: o link tg://user?id= exige o ID numérico do usuário (não o @username) e só renderiza como menção clicável se o usuário já tiver iniciado conversa com o bot ou estiver no mesmo grupo. Para @username, a menção é textual.
+        
+        Adaptado do "Teams – Custom Workflow v2" (github.com/tsleite/zbx2teams) — Desenvolvido por: Tiago Silva Leite
+        GitHub: https://github.com/tsleite/zbx2telegram
+      message_templates:
+        - event_source: TRIGGERS
+          operation_mode: PROBLEM
+          subject: 'Problema: {EVENT.NAME}'
+          message: |
+            Problema iniciado às {EVENT.TIME} em {{EVENT.DATE}.regsub("(\d+).(\d+).(\d+)", "\3/\2/\1")}
+            Nome: {EVENT.NAME}
+            Host: {HOST.NAME}
+            Severidade: {EVENT.SEVERITY}
+            Dados operacionais: {EVENT.OPDATA}
+            ID do evento: {EVENT.ID}
+            {TRIGGER.URL}
+        - event_source: TRIGGERS
+          operation_mode: RECOVERY
+          subject: 'Resolvido em {EVENT.DURATION}: {EVENT.NAME}'
+          message: |
+            Problema resolvido às {EVENT.RECOVERY.TIME} em {{EVENT.RECOVERY.DATE}.regsub("(\d+).(\d+).(\d+)", "\3/\2/\1")}
+            Nome: {EVENT.NAME}
+            Duração: {EVENT.DURATION}
+            Host: {HOST.NAME}
+            Severidade: {EVENT.SEVERITY}
+            ID do evento: {EVENT.ID}
+            {TRIGGER.URL}
+        - event_source: TRIGGERS
+          operation_mode: UPDATE
+          subject: 'Atualizado ({EVENT.AGE}): {EVENT.NAME}'
+          message: |
+            {USER.FULLNAME} {EVENT.UPDATE.ACTION} problema às {{EVENT.UPDATE.DATE}.regsub("(\d+).(\d+).(\d+)", "\3/\2/\1")}
+            {EVENT.UPDATE.TIME}.
+            {EVENT.UPDATE.MESSAGE}
+            
+            Status atual: {EVENT.STATUS}, idade: {EVENT.AGE}, reconhecido: {EVENT.ACK.STATUS}.
+        - event_source: DISCOVERY
+          operation_mode: PROBLEM
+          subject: 'Discovery: {DISCOVERY.DEVICE.STATUS} {DISCOVERY.DEVICE.IPADDRESS}'
+          message: |
+            Descoberta iniciado às {EVENT.TIME} em {{EVENT.DATE}.regsub("(\d+).(\d+).(\d+)", "\3/\2/\1")}
+            Regra de discovery: {DISCOVERY.RULE.NAME}
+            IP do dispositivo: {DISCOVERY.DEVICE.IPADDRESS}
+            DNS do dispositivo: {DISCOVERY.DEVICE.DNS}
+            Status: {DISCOVERY.DEVICE.STATUS}
+            Uptime: {DISCOVERY.DEVICE.UPTIME}
+            Serviço: {DISCOVERY.SERVICE.NAME}
+            Porta: {DISCOVERY.SERVICE.PORT}
+            Status do serviço: {DISCOVERY.SERVICE.STATUS}
+            Uptime do serviço: {DISCOVERY.SERVICE.UPTIME}
+        - event_source: AUTOREGISTRATION
+          operation_mode: PROBLEM
+          subject: 'Autoregistration: {HOST.HOST}'
+          message: |
+            Autorregistro iniciado às {EVENT.TIME} em {{EVENT.DATE}.regsub("(\d+).(\d+).(\d+)", "\3/\2/\1")}
+            Nome do host: {HOST.HOST}
+            IP do host: {HOST.IP}
+            Porta do agente: {HOST.PORT}
