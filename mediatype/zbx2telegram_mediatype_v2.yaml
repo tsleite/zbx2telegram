@@ -145,6 +145,10 @@ zabbix_export:
             else if (sevLower.indexOf('average') !== -1 || sevLower.indexOf('m\u00E9d') !== -1 || sevLower.indexOf('med') !== -1) sevIcon = '\uD83D\uDFE0';
             else if (sevLower.indexOf('warning') !== -1 || sevLower.indexOf('aviso') !== -1) sevIcon = '\uD83D\uDFE1';
             else if (sevLower.indexOf('information') !== -1 || sevLower.indexOf('info') !== -1) sevIcon = '\uD83D\uDD35';
+            // Prioridade ao código numérico da severidade: não depende do idioma
+            // nem de nomes customizados (ex.: "Atenção", "Não classificada").
+            var nsevIcons = { '5': '\uD83D\uDD25', '4': '\uD83D\uDD34', '3': '\uD83D\uDFE0', '2': '\uD83D\uDFE1', '1': '\uD83D\uDD35', '0': '\u26AA' };
+            if (nsevIcons[String(params.event_nseverity || '')]) sevIcon = nsevIcons[String(params.event_nseverity)];
         
             // No estado de PROBLEMA o \u00EDcone do cabe\u00E7alho segue a severidade
             if (isProblem) {
